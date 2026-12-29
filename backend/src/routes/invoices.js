@@ -563,7 +563,7 @@ router.get('/analytics', requireAdmin, async (req, res) => {
   }
 
   const dateFilter = { gte: start, lt: end };
-  const [recent, topItems, byMethod] = await Promise.all([
+  const [recent, topItems, byMethod, profitInvoices] = await Promise.all([
     prisma.invoice.findMany({
       where: { status: 'COMPLETED', createdAt: dateFilter },
       select: { createdAt: true, totalAmount: true, paymentMethod: true },
@@ -581,7 +581,64 @@ router.get('/analytics', requireAdmin, async (req, res) => {
       _sum: { totalAmount: true },
       _count: true,
     }),
+    prisma.invoice.findMany({
+      where: { status: 'COMPLETED', createdAt: dateFilter },
+      select: {
+        loyaltyDiscount: true,
+        items: {
+          select: {
+            id: true, name: true, quantity: true, total: true, purchasePrice: true,
+            product: { select: { purchasePrice: true } },
+            returnItems: { select: { quantity: true, refundAmount: true } },
+          },
+        },
+      },
+    }),
   ]);
+
+  const profitByDay = new Map();
+  const profitByProduct = new Map();
+  let totalProfit = 0;
+  let profitAvailable = true;
+  let profitEstimated = false;
+  for (const invoice of profitInvoices) {
+    const invoiceItemsTotal = invoice.items.reduce((sum, item) => sum + item.total, 0);
+    for (const item of invoice.items) {
+      const unitCost = item.purchasePrice ?? item.product?.purchasePrice;
+      if (unitCost == null) {
+        profitAvailable = false;
+        continue;
+      }
+      if (item.purchasePrice == null) profitEstimated = true;
+      const returnedQuantity = item.returnItems.reduce((sum, returned) => sum + returned.quantity, 0);
+      const returnedValue = item.returnItems.reduce((sum, returned) => sum + returned.refundAmount, 0);
+      const loyaltyShare = invoiceItemsTotal > 0
+        ? invoice.loyaltyDiscount * item.total / invoiceItemsTotal
+        : 0;
+      const profit = round2(item.total - returnedValue - loyaltyShare
+        - (item.quantity - returnedQuantity) * unitCost);
+      const product = profitByProduct.get(item.name) || { name: item.name, profit: 0, quantity: 0 };
+      product.profit = round2(product.profit + profit);
+      product.quantity += item.quantity - returnedQuantity;
+      profitByProduct.set(item.name, product);
+      totalProfit = round2(totalProfit + profit);
+    }
+  }
+  for (const inv of profitInvoices) {
+    const key = dateKeyInBogota(inv.createdAt);
+    const bucketKey = monthly ? `${key.slice(0, 7)}-01` : key;
+    const profit = inv.items.reduce((sum, item) => {
+      const unitCost = item.purchasePrice ?? item.product?.purchasePrice;
+      if (unitCost == null) return sum;
+      const itemTotal = inv.items.reduce((all, line) => all + line.total, 0);
+      const returnedQty = item.returnItems.reduce((all, returned) => all + returned.quantity, 0);
+      const returnedValue = item.returnItems.reduce((all, returned) => all + returned.refundAmount, 0);
+      const loyaltyShare = itemTotal > 0 ? inv.loyaltyDiscount * item.total / itemTotal : 0;
+      return sum + item.total - returnedValue - loyaltyShare
+        - (item.quantity - returnedQty) * unitCost;
+    }, 0);
+    profitByDay.set(bucketKey, round2((profitByDay.get(bucketKey) || 0) + profit));
+  }
 
   const firstDay = new Date(start);
   const lastDay = addDays(end, -1);
@@ -602,7 +659,7 @@ router.get('/analytics', requireAdmin, async (req, res) => {
     const key = dateKeyInBogota(bucketDate);
     const bucketKey = monthly ? `${key.slice(0, 7)}-01` : key;
     if (!trendMap.has(bucketKey)) {
-      trendMap.set(bucketKey, { date: bucketKey, revenue: 0, count: 0 });
+      trendMap.set(bucketKey, { date: bucketKey, revenue: 0, profit: 0, count: 0 });
     }
     if (monthly) bucketDate.setUTCMonth(bucketDate.getUTCMonth() + 1, 1);
     else bucketDate.setUTCDate(bucketDate.getUTCDate() + 1);
@@ -616,6 +673,10 @@ router.get('/analytics', requireAdmin, async (req, res) => {
       bucket.count += 1;
     }
   }
+  for (const [key, profit] of profitByDay) {
+    const bucket = trendMap.get(key);
+    if (bucket) bucket.profit = profit;
+  }
 
   res.json({
     trend: Array.from(trendMap.values()),
@@ -623,7 +684,10 @@ router.get('/analytics', requireAdmin, async (req, res) => {
       name: t.name,
       quantity: t._sum.quantity || 0,
       revenue: round2(t._sum.total || 0),
+      profit: profitByProduct.get(t.name)?.profit ?? null,
     })),
+    profit: profitAvailable ? totalProfit : null,
+    profitEstimated,
     paymentMethods: byMethod.map((m) => ({
       method: m.paymentMethod,
       count: m._count,

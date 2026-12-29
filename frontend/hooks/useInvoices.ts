@@ -12,9 +12,11 @@ export interface SalesSummary {
 }
 
 export interface SalesAnalytics {
-  trend: { date: string; revenue: number; count: number }[];
-  topProducts: { name: string; quantity: number; revenue: number }[];
+  trend: { date: string; revenue: number; profit: number; count: number }[];
+  topProducts: { name: string; quantity: number; revenue: number; profit: number | null }[];
   paymentMethods: { method: string; count: number; revenue: number }[];
+  profit: number | null;
+  profitEstimated: boolean;
   granularity: "day" | "month";
 }
 

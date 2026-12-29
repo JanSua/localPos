@@ -150,6 +150,7 @@ model InvoiceItem {
   unit      String? // snapshot of the product's UQC at time of sale
   quantity  Int
   price     Float // unit selling price at time of sale
+  purchasePrice Float? // unit cost snapshot at time of sale; null for legacy invoices
   taxRate   Float   @default(0)
   taxAmount Float   @default(0) // tax for this line (on discounted base)
   total     Float // line total incl. tax, after prorated discount

@@ -105,6 +105,7 @@ function RevenueTooltip({
   const point = payload[0].payload as {
     date: string;
     revenue: number;
+    profit: number;
     count: number;
   };
   return (
@@ -125,6 +126,10 @@ function RevenueTooltip({
         <span className="font-medium text-foreground">
           {money(point.revenue)}
         </span>
+      </div>
+      <div className="flex items-center justify-between gap-6">
+        <span className="text-foreground-muted">Utilidad</span>
+        <span className="font-medium text-foreground">{money(point.profit)}</span>
       </div>
     </div>
   );
@@ -255,7 +260,7 @@ export function SalesCharts({ sym }: { sym: string }) {
             }}
           />
         </div>
-        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-lg bg-surface-muted p-3">
             <p className="text-xs text-foreground-muted">Total vendido</p>
             <p className="mt-1 text-lg font-semibold text-foreground">
@@ -274,6 +279,14 @@ export function SalesCharts({ sym }: { sym: string }) {
               {metric(money(averageSale))}
             </p>
           </div>
+          <div className="rounded-lg bg-surface-muted p-3">
+            <p className="text-xs text-foreground-muted">
+              Utilidad{data?.profitEstimated ? " estimada" : ""} del periodo
+            </p>
+            <p className="mt-1 text-lg font-semibold text-foreground">
+              {metric(data?.profit == null ? "No disponible para ventas históricas" : money(data.profit))}
+            </p>
+          </div>
         </div>
         {isFetching && !isLoading && (
           <p className="mt-2 text-right text-xs text-foreground-muted">
@@ -285,7 +298,7 @@ export function SalesCharts({ sym }: { sym: string }) {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <Card className="p-5 lg:col-span-2">
         <h2 className="mb-4 text-base font-semibold text-foreground">
-          Total vendido — {rangeLabel.toLowerCase()}
+          Ventas y utilidad — {rangeLabel.toLowerCase()}
         </h2>
         {isLoading ? (
           <p className="py-16 text-center text-sm text-foreground-muted">
@@ -375,6 +388,14 @@ export function SalesCharts({ sym }: { sym: string }) {
                   stroke: "var(--color-surface-elevated)",
                   strokeWidth: 2,
                 }}
+              />
+              <Area
+                type="monotone"
+                dataKey="profit"
+                stroke="var(--color-success)"
+                strokeWidth={2}
+                fill="none"
+                dot={false}
               />
             </AreaChart>
           </ResponsiveContainer>
@@ -479,7 +500,7 @@ export function SalesCharts({ sym }: { sym: string }) {
 
       <Card className="p-5 lg:col-span-3">
         <h2 className="mb-4 text-base font-semibold text-foreground">
-          Productos más vendidos — {rangeLabel.toLowerCase()}
+          Productos más vendidos y utilidad — {rangeLabel.toLowerCase()}
         </h2>
         {isLoading ? (
           <p className="py-16 text-center text-sm text-foreground-muted">
@@ -515,7 +536,10 @@ export function SalesCharts({ sym }: { sym: string }) {
                 <span className="order-5 shrink-0 text-right text-sm font-semibold text-foreground sm:order-6 sm:w-24">
                   {money(p.revenue)}
                 </span>
-                <div className="order-6 h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-surface-muted sm:order-4 sm:w-auto sm:flex-1">
+                <span className="order-6 shrink-0 text-right text-sm font-semibold text-success sm:order-7 sm:w-28">
+                  {p.profit == null ? "No disponible" : money(p.profit)}
+                </span>
+                <div className="order-7 h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-surface-muted sm:order-4 sm:w-auto sm:flex-1">
                   <div
                     className="h-full rounded-full bg-brand transition-all duration-500"
                     style={{

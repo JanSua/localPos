@@ -1,0 +1,1 @@
+ALTER TABLE "InvoiceItem" ADD COLUMN "purchasePrice" DOUBLE PRECISION;

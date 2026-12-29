@@ -87,6 +87,7 @@ function computeSale(lines, opts) {
       unit: l.product.unit || null,
       quantity: l.quantity,
       price: effectivePrices[i],
+      purchasePrice: l.product.purchasePrice,
       taxRate: rate,
       taxAmount,
       total: discountedBase, // inclusive — GST is already inside this, not added to it
