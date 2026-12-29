@@ -44,7 +44,7 @@ export default function SalesPage() {
             Facturas anteriores — haz clic en una para ver o reimprimir.
           </p>
         </div>
-        {isAdmin && (
+        {isAdmin && (missingCosts?.total ?? 0) > 0 && (
           <Button type="button" variant="secondary" onClick={() => setShowMissingCosts(true)}>
             Costos históricos pendientes
             {missingCosts ? ` (${missingCosts.total})` : ""}

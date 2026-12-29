@@ -23,12 +23,12 @@ export interface SalesAnalytics {
 
 export interface MissingCostInvoiceItem extends InvoiceItem {
   invoice: { invoiceNumber: string; createdAt: string };
-  suggestedCost: number | null;
 }
 
 export interface MissingCostItemsPage {
   items: MissingCostInvoiceItem[];
   total: number;
+  withCurrentCost: number;
   take: number;
   skip: number;
 }
@@ -99,13 +99,19 @@ export function useSalesAnalytics(from?: string, to?: string, enabled = true) {
   });
 }
 
-export function useMissingCostItems(skip = 0, enabled = true) {
+export function useMissingCostItems(
+  skip = 0,
+  enabled = true,
+  from?: string,
+  to?: string,
+) {
+  const query = new URLSearchParams({ skip: String(skip), take: "25" });
+  if (from) query.set("from", from);
+  if (to) query.set("to", to);
   return useQuery({
-    queryKey: ["invoices", "missing-costs", skip],
+    queryKey: ["invoices", "missing-costs", skip, from, to],
     queryFn: () =>
-      api.get<MissingCostItemsPage>(
-        `/invoices/missing-costs?skip=${skip}&take=25`,
-      ),
+      api.get<MissingCostItemsPage>(`/invoices/missing-costs?${query}`),
     enabled,
   });
 }
@@ -118,6 +124,27 @@ export function useSaveHistoricalCost() {
         `/invoices/items/${id}/purchase-price`,
         { purchasePrice },
       ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["invoices", "missing-costs"] });
+      queryClient.invalidateQueries({ queryKey: ["invoices", "analytics"] });
+      queryClient.invalidateQueries({ queryKey: ["invoice"] });
+      queryClient.invalidateQueries({ queryKey: ["invoices"] });
+    },
+  });
+}
+
+export function useAcceptCurrentHistoricalCosts() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ from, to }: { from?: string; to?: string }) => {
+      const query = new URLSearchParams();
+      if (from) query.set("from", from);
+      if (to) query.set("to", to);
+      const search = query.toString();
+      return api.post<{ updated: number }>(
+        `/invoices/missing-costs/accept-current-prices${search ? `?${search}` : ""}`,
+      );
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["invoices", "missing-costs"] });
       queryClient.invalidateQueries({ queryKey: ["invoices", "analytics"] });

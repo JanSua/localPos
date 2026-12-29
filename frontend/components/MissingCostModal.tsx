@@ -3,7 +3,11 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { useSaveHistoricalCost, useMissingCostItems } from "@/hooks/useInvoices";
+import {
+  useAcceptCurrentHistoricalCosts,
+  useMissingCostItems,
+  useSaveHistoricalCost,
+} from "@/hooks/useInvoices";
 import { useToast } from "@/components/Toast";
 import { formatMoney } from "@/lib/format";
 import { formatColombiaDate } from "@/lib/colombia-time";
@@ -13,15 +17,20 @@ const PAGE_SIZE = 25;
 
 export function MissingCostModal({
   sym,
+  from,
+  to,
   onClose,
 }: {
   sym: string;
+  from?: string;
+  to?: string;
   onClose: () => void;
 }) {
   const [skip, setSkip] = useState(0);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
-  const { data, isLoading, isError, error } = useMissingCostItems(skip);
+  const { data, isLoading, isError, error } = useMissingCostItems(skip, true, from, to);
   const saveCost = useSaveHistoricalCost();
+  const acceptCurrentCosts = useAcceptCurrentHistoricalCosts();
   const { show } = useToast();
 
   async function save(itemId: number, value: string) {
@@ -47,11 +56,30 @@ export function MissingCostModal({
     }
   }
 
+  async function acceptCurrentPrices() {
+    try {
+      const result = await acceptCurrentCosts.mutateAsync({ from, to });
+      setSkip(0);
+      show(`${result.updated} costo(s) actual(es) guardado(s) como costo histórico.`, "success");
+    } catch (err) {
+      show(
+        err instanceof ApiError ? err.message : "No se pudieron aceptar los costos actuales.",
+        "error",
+      );
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !saveCost.isPending) onClose();
+        if (
+          event.target === event.currentTarget &&
+          !saveCost.isPending &&
+          !acceptCurrentCosts.isPending
+        ) {
+          onClose();
+        }
       }}
     >
       <section
@@ -66,8 +94,8 @@ export function MissingCostModal({
               Completar costos de ventas históricas
             </h2>
             <p className="mt-1 text-sm text-foreground-muted">
-              Ingresa el costo unitario correspondiente a la fecha de cada venta.
-              El costo actual del catálogo es solo una referencia.
+              Acepta en bloque los costos actuales de productos vinculados o
+              ingresa manualmente el costo histórico de cada línea sin precio actual.
             </p>
             {data && (
               <p className="mt-1 text-xs text-foreground-muted">
@@ -79,7 +107,7 @@ export function MissingCostModal({
             type="button"
             aria-label="Cerrar"
             onClick={onClose}
-            disabled={saveCost.isPending}
+            disabled={saveCost.isPending || acceptCurrentCosts.isPending}
             className="text-foreground/50 hover:text-foreground disabled:opacity-50"
           >
             <X className="h-5 w-5" aria-hidden="true" />
@@ -111,8 +139,7 @@ export function MissingCostModal({
               </thead>
               <tbody className="divide-y divide-border">
                 {data.items.map((item) => {
-                  const value = drafts[item.id] ??
-                    (item.suggestedCost == null ? "" : String(item.suggestedCost));
+                  const value = drafts[item.id] ?? "";
                   return (
                     <tr key={item.id}>
                       <td className="p-3">
@@ -139,18 +166,13 @@ export function MissingCostModal({
                           }
                           className="w-32 rounded-lg border border-border bg-surface px-2 py-1.5 text-right text-foreground"
                         />
-                        {item.suggestedCost != null && (
-                          <span className="mt-1 block text-[11px] text-foreground-muted">
-                            Actual catálogo: {formatMoney(item.suggestedCost, sym)}
-                          </span>
-                        )}
                       </td>
                       <td className="p-3 text-right">
                         <Button
                           type="button"
                           variant="secondary"
                           className="px-3 py-1.5"
-                          disabled={saveCost.isPending || !value.trim()}
+                          disabled={saveCost.isPending || acceptCurrentCosts.isPending || !value.trim()}
                           onClick={() => void save(item.id, value)}
                         >
                           Guardar
@@ -168,12 +190,24 @@ export function MissingCostModal({
           <span className="text-xs text-foreground-muted">
             {data?.total ? `${skip + 1}–${Math.min(skip + PAGE_SIZE, data.total)} de ${data.total}` : ""}
           </span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
+            {!!data?.withCurrentCost && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={acceptCurrentCosts.isPending || saveCost.isPending}
+                onClick={() => void acceptCurrentPrices()}
+              >
+                {acceptCurrentCosts.isPending
+                  ? "Guardando…"
+                  : `Aceptar costos actuales (${data.withCurrentCost})`}
+              </Button>
+            )}
             <Button
               variant="secondary"
               className="px-3 py-2"
               aria-label="Página anterior"
-              disabled={skip === 0 || saveCost.isPending}
+              disabled={skip === 0 || saveCost.isPending || acceptCurrentCosts.isPending}
               onClick={() => setSkip(Math.max(0, skip - PAGE_SIZE))}
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -182,7 +216,7 @@ export function MissingCostModal({
               variant="secondary"
               className="px-3 py-2"
               aria-label="Página siguiente"
-              disabled={!data || skip + PAGE_SIZE >= data.total || saveCost.isPending}
+              disabled={!data || skip + PAGE_SIZE >= data.total || saveCost.isPending || acceptCurrentCosts.isPending}
               onClick={() => setSkip(skip + PAGE_SIZE)}
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />

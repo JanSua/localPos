@@ -728,12 +728,25 @@ router.get('/missing-costs', requireAdmin, async (req, res) => {
       || !Number.isSafeInteger(skip) || skip < 0) {
     return res.status(400).json({ error: 'La página solicitada no es válida.' });
   }
+  const from = req.query.from?.toString();
+  const to = req.query.to?.toString();
+  const start = from ? parseBogotaDate(from) : null;
+  const lastDay = to ? parseBogotaDate(to) : null;
+  if ((from && !start) || (to && !lastDay) || Boolean(start) !== Boolean(lastDay)
+      || (start && lastDay && start > lastDay)) {
+    return res.status(400).json({ error: 'El rango de fechas no es válido.' });
+  }
   const take = Math.min(requestedTake, 100);
+  const dateWhere = {};
+  if (start && lastDay) {
+    dateWhere.createdAt = { gte: start, lt: addDays(lastDay, 1) };
+  }
   const where = {
     purchasePrice: null,
-    invoice: { is: { status: 'COMPLETED' } },
+    invoice: { is: { status: 'COMPLETED', ...dateWhere } },
   };
-  const [items, total] = await Promise.all([
+  const withCurrentCostWhere = { ...where, productId: { not: null } };
+  const [items, total, withCurrentCost] = await Promise.all([
     prisma.invoiceItem.findMany({
       where,
       include: {
@@ -745,6 +758,7 @@ router.get('/missing-costs', requireAdmin, async (req, res) => {
       take,
     }),
     prisma.invoiceItem.count({ where }),
+    prisma.invoiceItem.count({ where: withCurrentCostWhere }),
   ]);
   res.json({
     items: items.map(({ product, ...item }) => ({
@@ -752,9 +766,45 @@ router.get('/missing-costs', requireAdmin, async (req, res) => {
       suggestedCost: product?.purchasePrice ?? null,
     })),
     total,
+    withCurrentCost,
     take,
     skip,
   });
+});
+
+router.post('/missing-costs/accept-current-prices', requireAdmin, async (req, res) => {
+  const from = req.query.from?.toString();
+  const to = req.query.to?.toString();
+  const start = from ? parseBogotaDate(from) : null;
+  const lastDay = to ? parseBogotaDate(to) : null;
+  if ((from && !start) || (to && !lastDay) || Boolean(start) !== Boolean(lastDay)
+      || (start && lastDay && start > lastDay)) {
+    return res.status(400).json({ error: 'El rango de fechas no es válido.' });
+  }
+  const where = {
+    purchasePrice: null,
+    productId: { not: null },
+    invoice: {
+      is: {
+        status: 'COMPLETED',
+        ...(start && lastDay ? { createdAt: { gte: start, lt: addDays(lastDay, 1) } } : {}),
+      },
+    },
+  };
+  const items = await prisma.invoiceItem.findMany({
+    where,
+    select: { id: true, product: { select: { purchasePrice: true } } },
+  });
+  const updates = items
+    .filter((item) => item.product)
+    .map((item) =>
+      prisma.invoiceItem.updateMany({
+        where: { id: item.id, purchasePrice: null },
+        data: { purchasePrice: round2(item.product.purchasePrice) },
+      }),
+    );
+  const results = updates.length > 0 ? await prisma.$transaction(updates) : [];
+  res.json({ updated: results.reduce((sum, result) => sum + result.count, 0) });
 });
 
 router.patch('/items/:itemId/purchase-price', requireAdmin, async (req, res) => {

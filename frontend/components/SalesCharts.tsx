@@ -20,6 +20,7 @@ import type {
 import { useMemo, useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { QuickDateFilters } from "@/components/QuickDateFilters";
+import { MissingCostModal } from "@/components/MissingCostModal";
 import { useSalesAnalytics } from "@/hooks/useInvoices";
 import { formatMoney } from "@/lib/format";
 import { ApiError } from "@/lib/api";
@@ -137,6 +138,7 @@ function RevenueTooltip({
 
 export function SalesCharts({ sym }: { sym: string }) {
   const initial = useMemo(initialRange, []);
+  const [showMissingCosts, setShowMissingCosts] = useState(false);
   const [from, setFrom] = useState(initial.from);
   const [to, setTo] = useState(initial.to);
   const [period, setPeriod] = useState<Period>("last14");
@@ -287,11 +289,25 @@ export function SalesCharts({ sym }: { sym: string }) {
               {metric(data?.profit == null ? "Sin costos disponibles" : money(data.profit))}
             </p>
             {!!data?.profitMissingItems && (
-              <p className="mt-1 text-xs text-foreground-muted">
-                Parcial: {data.profitMissingItems} líneas sin costo no se incluyen.
-              </p>
+              <button
+                type="button"
+                onClick={() => setShowMissingCosts(true)}
+                className="mt-1 text-left text-xs text-brand underline underline-offset-2 hover:opacity-80"
+                aria-label="Corregir costos faltantes de este periodo"
+              >
+                Parcial: {data.profitMissingItems} línea{data.profitMissingItems === 1 ? "" : "s"} sin costo no se incluyen.
+                Corregir
+              </button>
             )}
           </div>
+          {showMissingCosts && (
+            <MissingCostModal
+              sym={sym}
+              from={from}
+              to={to}
+              onClose={() => setShowMissingCosts(false)}
+            />
+          )}
         </div>
         {isFetching && !isLoading && (
           <p className="mt-2 text-right text-xs text-foreground-muted">
