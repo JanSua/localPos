@@ -745,6 +745,9 @@ router.get('/missing-costs', requireAdmin, async (req, res) => {
     purchasePrice: null,
     invoice: { is: { status: 'COMPLETED', ...dateWhere } },
   };
+  if (req.query.withoutCurrentCost === 'true') {
+    where.productId = null;
+  }
   const withCurrentCostWhere = { ...where, productId: { not: null } };
   const [items, total, withCurrentCost] = await Promise.all([
     prisma.invoiceItem.findMany({

@@ -19,16 +19,24 @@ export function MissingCostModal({
   sym,
   from,
   to,
+  withoutCurrentCost = false,
   onClose,
 }: {
   sym: string;
   from?: string;
   to?: string;
+  withoutCurrentCost?: boolean;
   onClose: () => void;
 }) {
   const [skip, setSkip] = useState(0);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
-  const { data, isLoading, isError, error } = useMissingCostItems(skip, true, from, to);
+  const { data, isLoading, isError, error } = useMissingCostItems(
+    skip,
+    true,
+    from,
+    to,
+    withoutCurrentCost,
+  );
   const saveCost = useSaveHistoricalCost();
   const acceptCurrentCosts = useAcceptCurrentHistoricalCosts();
   const { show } = useToast();
@@ -139,7 +147,8 @@ export function MissingCostModal({
               </thead>
               <tbody className="divide-y divide-border">
                 {data.items.map((item) => {
-                  const value = drafts[item.id] ?? "";
+                  const value = drafts[item.id] ??
+                    (item.suggestedCost == null ? "" : String(item.suggestedCost));
                   return (
                     <tr key={item.id}>
                       <td className="p-3">
@@ -166,6 +175,11 @@ export function MissingCostModal({
                           }
                           className="w-32 rounded-lg border border-border bg-surface px-2 py-1.5 text-right text-foreground"
                         />
+                        {item.suggestedCost != null && (
+                          <span className="mt-1 block text-[11px] text-foreground-muted">
+                            Precio actual de inventario: {formatMoney(item.suggestedCost, sym)}
+                          </span>
+                        )}
                       </td>
                       <td className="p-3 text-right">
                         <Button

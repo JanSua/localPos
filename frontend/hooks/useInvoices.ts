@@ -104,12 +104,14 @@ export function useMissingCostItems(
   enabled = true,
   from?: string,
   to?: string,
+  withoutCurrentCost = false,
 ) {
   const query = new URLSearchParams({ skip: String(skip), take: "25" });
   if (from) query.set("from", from);
   if (to) query.set("to", to);
+  if (withoutCurrentCost) query.set("withoutCurrentCost", "true");
   return useQuery({
-    queryKey: ["invoices", "missing-costs", skip, from, to],
+    queryKey: ["invoices", "missing-costs", skip, from, to, withoutCurrentCost],
     queryFn: () =>
       api.get<MissingCostItemsPage>(`/invoices/missing-costs?${query}`),
     enabled,

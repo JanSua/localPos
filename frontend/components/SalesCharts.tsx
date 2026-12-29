@@ -305,6 +305,7 @@ export function SalesCharts({ sym }: { sym: string }) {
               sym={sym}
               from={from}
               to={to}
+              withoutCurrentCost
               onClose={() => setShowMissingCosts(false)}
             />
           )}
