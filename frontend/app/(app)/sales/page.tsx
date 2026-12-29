@@ -6,7 +6,13 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { ReceiptActions } from "@/components/ReceiptActions";
 import { QuickDateFilters } from "@/components/QuickDateFilters";
-import { useInvoices, useInvoice, useVoidInvoice } from "@/hooks/useInvoices";
+import { MissingCostModal } from "@/components/MissingCostModal";
+import {
+  useInvoices,
+  useInvoice,
+  useVoidInvoice,
+  useMissingCostItems,
+} from "@/hooks/useInvoices";
 import { useCreateReturn, useReturnsForInvoice } from "@/hooks/useReturns";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { useMe } from "@/hooks/useAuth";
@@ -21,18 +27,29 @@ export default function SalesPage() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [showMissingCosts, setShowMissingCosts] = useState(false);
   const { data: invoices, isLoading } = useInvoices(search, from, to);
   const { data: user } = useMe();
   const { data: shop } = useShopSettings();
+  const isAdmin = user?.role === "admin";
+  const { data: missingCosts } = useMissingCostItems(0, isAdmin);
   const sym = shop?.currencySymbol || "Rs.";
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-foreground">Ventas</h1>
-        <p className="text-sm text-foreground/60">
-          Facturas anteriores — haz clic en una para ver o reimprimir.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold text-foreground">Ventas</h1>
+          <p className="text-sm text-foreground/60">
+            Facturas anteriores — haz clic en una para ver o reimprimir.
+          </p>
+        </div>
+        {isAdmin && (
+          <Button type="button" variant="secondary" onClick={() => setShowMissingCosts(true)}>
+            Costos históricos pendientes
+            {missingCosts ? ` (${missingCosts.total})` : ""}
+          </Button>
+        )}
       </div>
 
       <Card className="p-5">
@@ -143,9 +160,12 @@ export default function SalesPage() {
         <InvoiceDrawer
           id={selectedId}
           sym={sym}
-          isAdmin={user?.role === "admin"}
+          isAdmin={isAdmin}
           onClose={() => setSelectedId(null)}
         />
+      )}
+      {showMissingCosts && (
+        <MissingCostModal sym={sym} onClose={() => setShowMissingCosts(false)} />
       )}
     </div>
   );
@@ -188,6 +208,18 @@ function InvoiceDrawer({
     }
     return map;
   }, [returns]);
+  const returnedValueByItem = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const record of returns ?? []) {
+      for (const item of record.items) {
+        map.set(
+          item.invoiceItemId,
+          (map.get(item.invoiceItemId) || 0) + item.refundAmount,
+        );
+      }
+    }
+    return map;
+  }, [returns]);
   const isFullyReturned =
     Boolean(invoice && returns?.length) &&
     Boolean(
@@ -195,6 +227,7 @@ function InvoiceDrawer({
         (item) => (returnedByItem.get(item.id) || 0) === item.quantity,
       ),
     );
+  const itemsTotal = invoice?.items.reduce((sum, item) => sum + item.total, 0) ?? 0;
 
   const returnPreview = useMemo(() => {
     if (!invoice) return { count: 0, amount: 0 };
@@ -298,27 +331,55 @@ function InvoiceDrawer({
             </div>
 
             <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full text-left">
+            <table className={`w-full text-left ${isAdmin ? "min-w-[600px]" : ""}`}>
                 <thead>
                   <tr className="text-xs uppercase text-foreground/50">
                     <th className="p-2">Artículo</th>
                     <th className="p-2 text-right">Cant.</th>
+                  {isAdmin && <th className="p-2 text-right">Costo unit.</th>}
                     <th className="p-2 text-right">Total</th>
+                  {isAdmin && <th className="p-2 text-right">Utilidad</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {invoice.items.map((it) => (
+                {invoice.items.map((it) => {
+                  const unitCost = it.purchasePrice ?? it.product?.purchasePrice ?? null;
+                  const returnedQuantity = returnedByItem.get(it.id) || 0;
+                  const returnedValue = returnedValueByItem.get(it.id) || 0;
+                  const loyaltyShare = itemsTotal > 0
+                    ? invoice.loyaltyDiscount * it.total / itemsTotal
+                    : 0;
+                  const netSales = it.total - it.taxAmount;
+                  const netReturnedValue = returnedValue * (it.total > 0 ? netSales / it.total : 0);
+                  const netProfit = unitCost == null
+                    ? null
+                    : netSales - netReturnedValue - loyaltyShare
+                      - (it.quantity - returnedQuantity) * unitCost;
+                  return (
                     <tr key={it.id}>
                       <td className="p-2 text-foreground">{it.name}</td>
                       <td className="p-2 text-right text-foreground/70">
                         {it.quantity}
                         {it.unit ? ` ${it.unit}` : ""}
                       </td>
+                      {isAdmin && (
+                        <td className="p-2 text-right text-foreground/70">
+                          {unitCost == null
+                            ? "Pendiente"
+                            : `${money(unitCost)}${it.purchasePrice == null ? " estimado" : ""}`}
+                        </td>
+                      )}
                       <td className="p-2 text-right text-foreground/70">
                         {money(it.total)}
                       </td>
+                      {isAdmin && (
+                        <td className="p-2 text-right font-medium text-foreground">
+                          {netProfit == null ? "Pendiente" : money(netProfit)}
+                        </td>
+                      )}
                     </tr>
-                  ))}
+                  );
+                })}
                 </tbody>
               </table>
             </div>

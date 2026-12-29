@@ -101,6 +101,8 @@ export interface InvoiceItem {
   unit: string | null;
   quantity: number;
   price: number;
+  purchasePrice?: number | null;
+  product?: { purchasePrice: number } | null;
   taxRate: number;
   taxAmount: number;
   total: number;

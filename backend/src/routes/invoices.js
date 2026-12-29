@@ -9,6 +9,12 @@ const router = express.Router();
 const { addDays, bogotaDayStart, dateKeyInBogota, parseBogotaDate } = require('../lib/colombia-time');
 router.use(requireAuth);
 
+function withoutPurchasePrice(item) {
+  const publicItem = { ...item };
+  delete publicItem.purchasePrice;
+  return publicItem;
+}
+
 const checkoutSchema = z
   .object({
     customerName: z.string().trim().max(200).optional().or(z.literal('')),
@@ -357,7 +363,11 @@ router.post('/', async (req, res) => {
         .catch((err) => console.error('post-checkout stock webhook lookup failed', err));
     }
 
-    res.status(201).json(invoice);
+    const { items, ...invoiceData } = invoice;
+    res.status(201).json({
+      ...invoiceData,
+      items: items.map(withoutPurchasePrice),
+    });
   } catch (err) {
     const status = err.status || 500;
     if (status === 500) console.error(err);
@@ -587,7 +597,7 @@ router.get('/analytics', requireAdmin, async (req, res) => {
         loyaltyDiscount: true,
         items: {
           select: {
-            id: true, name: true, quantity: true, total: true, purchasePrice: true,
+            id: true, name: true, quantity: true, total: true, taxAmount: true, purchasePrice: true,
             product: { select: { purchasePrice: true } },
             returnItems: { select: { quantity: true, refundAmount: true } },
           },
@@ -598,24 +608,32 @@ router.get('/analytics', requireAdmin, async (req, res) => {
 
   const profitByDay = new Map();
   const profitByProduct = new Map();
+  const productsMissingCost = new Set();
   let totalProfit = 0;
-  let profitAvailable = true;
   let profitEstimated = false;
+  let profitMissingItems = 0;
+  let profitCalculatedItems = 0;
   for (const invoice of profitInvoices) {
     const invoiceItemsTotal = invoice.items.reduce((sum, item) => sum + item.total, 0);
     for (const item of invoice.items) {
       const unitCost = item.purchasePrice ?? item.product?.purchasePrice;
       if (unitCost == null) {
-        profitAvailable = false;
+        profitMissingItems += 1;
+        productsMissingCost.add(item.name);
         continue;
       }
+      profitCalculatedItems += 1;
       if (item.purchasePrice == null) profitEstimated = true;
       const returnedQuantity = item.returnItems.reduce((sum, returned) => sum + returned.quantity, 0);
-      const returnedValue = item.returnItems.reduce((sum, returned) => sum + returned.refundAmount, 0);
+      const netSales = item.total - item.taxAmount;
+      const returnedValue = item.returnItems.reduce(
+        (sum, returned) => sum + returned.refundAmount * (item.total > 0 ? netSales / item.total : 0),
+        0,
+      );
       const loyaltyShare = invoiceItemsTotal > 0
         ? invoice.loyaltyDiscount * item.total / invoiceItemsTotal
         : 0;
-      const profit = round2(item.total - returnedValue - loyaltyShare
+      const profit = round2(netSales - returnedValue - loyaltyShare
         - (item.quantity - returnedQuantity) * unitCost);
       const product = profitByProduct.get(item.name) || { name: item.name, profit: 0, quantity: 0 };
       product.profit = round2(product.profit + profit);
@@ -645,9 +663,13 @@ router.get('/analytics', requireAdmin, async (req, res) => {
       if (unitCost == null) return sum;
       const itemTotal = inv.items.reduce((all, line) => all + line.total, 0);
       const returnedQty = item.returnItems.reduce((all, returned) => all + returned.quantity, 0);
-      const returnedValue = item.returnItems.reduce((all, returned) => all + returned.refundAmount, 0);
+      const netSales = item.total - item.taxAmount;
+      const returnedValue = item.returnItems.reduce(
+        (all, returned) => all + returned.refundAmount * (item.total > 0 ? netSales / item.total : 0),
+        0,
+      );
       const loyaltyShare = itemTotal > 0 ? inv.loyaltyDiscount * item.total / itemTotal : 0;
-      return sum + item.total - returnedValue - loyaltyShare
+      return sum + netSales - returnedValue - loyaltyShare
         - (item.quantity - returnedQty) * unitCost;
     }, 0);
     profitByDay.set(bucketKey, round2((profitByDay.get(bucketKey) || 0) + profit));
@@ -683,10 +705,13 @@ router.get('/analytics', requireAdmin, async (req, res) => {
       name: t.name,
       quantity: t._sum.quantity || 0,
       revenue: round2(t._sum.total || 0),
-      profit: profitByProduct.get(t.name)?.profit ?? null,
+      profit: productsMissingCost.has(t.name)
+        ? null
+        : profitByProduct.get(t.name)?.profit ?? null,
     })),
-    profit: profitAvailable ? totalProfit : null,
+    profit: profitCalculatedItems > 0 ? totalProfit : null,
     profitEstimated,
+    profitMissingItems,
     paymentMethods: byMethod.map((m) => ({
       method: m.paymentMethod,
       count: m._count,
@@ -694,6 +719,64 @@ router.get('/analytics', requireAdmin, async (req, res) => {
     })),
     granularity: monthly ? 'month' : 'day',
   });
+});
+
+router.get('/missing-costs', requireAdmin, async (req, res) => {
+  const requestedTake = req.query.take == null ? 25 : Number(req.query.take);
+  const skip = req.query.skip == null ? 0 : Number(req.query.skip);
+  if (!Number.isInteger(requestedTake) || requestedTake < 1
+      || !Number.isSafeInteger(skip) || skip < 0) {
+    return res.status(400).json({ error: 'La página solicitada no es válida.' });
+  }
+  const take = Math.min(requestedTake, 100);
+  const where = {
+    purchasePrice: null,
+    invoice: { is: { status: 'COMPLETED' } },
+  };
+  const [items, total] = await Promise.all([
+    prisma.invoiceItem.findMany({
+      where,
+      include: {
+        invoice: { select: { invoiceNumber: true, createdAt: true } },
+        product: { select: { purchasePrice: true } },
+      },
+      orderBy: [{ invoice: { createdAt: 'asc' } }, { id: 'asc' }],
+      skip,
+      take,
+    }),
+    prisma.invoiceItem.count({ where }),
+  ]);
+  res.json({
+    items: items.map(({ product, ...item }) => ({
+      ...item,
+      suggestedCost: product?.purchasePrice ?? null,
+    })),
+    total,
+    take,
+    skip,
+  });
+});
+
+router.patch('/items/:itemId/purchase-price', requireAdmin, async (req, res) => {
+  const itemId = Number(req.params.itemId);
+  if (!Number.isInteger(itemId) || itemId <= 0) {
+    return res.status(400).json({ error: 'El identificador del artículo no es válido.' });
+  }
+  const parsed = z.object({ purchasePrice: z.number().min(0).max(1_000_000_000) }).safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Ingresa un costo válido mayor o igual a cero.' });
+  }
+  const item = await prisma.invoiceItem.findFirst({
+    where: { id: itemId, invoice: { is: { status: 'COMPLETED' } } },
+    select: { id: true },
+  });
+  if (!item) return res.status(404).json({ error: 'No se encontró el artículo de venta.' });
+  const updated = await prisma.invoiceItem.update({
+    where: { id: item.id },
+    data: { purchasePrice: round2(parsed.data.purchasePrice) },
+    select: { id: true, purchasePrice: true },
+  });
+  res.json(updated);
 });
 
 // Minimal CSV cell escaping: wrap in quotes and double up any embedded
@@ -754,9 +837,20 @@ router.get('/export.csv', requireAdmin, async (req, res) => {
 router.get('/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'El identificador de la factura no es válido.' });
-  const invoice = await prisma.invoice.findUnique({ where: { id }, include: { items: true } });
+  const invoice = await prisma.invoice.findUnique({
+    where: { id },
+    include: {
+      items: {
+        ...(req.user.role === 'admin'
+          ? { include: { product: { select: { purchasePrice: true } } } }
+          : {}),
+      },
+    },
+  });
   if (!invoice) return res.status(404).json({ error: 'No se encontró la factura.' });
-  res.json(invoice);
+  if (req.user.role === 'admin') return res.json(invoice);
+  const { items, ...invoiceData } = invoice;
+  res.json({ ...invoiceData, items: items.map(withoutPurchasePrice) });
 });
 
 module.exports = router;

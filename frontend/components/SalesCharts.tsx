@@ -281,11 +281,16 @@ export function SalesCharts({ sym }: { sym: string }) {
           </div>
           <div className="rounded-lg bg-surface-muted p-3">
             <p className="text-xs text-foreground-muted">
-              Utilidad{data?.profitEstimated ? " estimada" : ""} del periodo
+              Utilidad{data?.profitEstimated || (data?.profitMissingItems ?? 0) > 0 ? " estimada" : ""} del periodo
             </p>
             <p className="mt-1 text-lg font-semibold text-foreground">
-              {metric(data?.profit == null ? "No disponible para ventas históricas" : money(data.profit))}
+              {metric(data?.profit == null ? "Sin costos disponibles" : money(data.profit))}
             </p>
+            {!!data?.profitMissingItems && (
+              <p className="mt-1 text-xs text-foreground-muted">
+                Parcial: {data.profitMissingItems} líneas sin costo no se incluyen.
+              </p>
+            )}
           </div>
         </div>
         {isFetching && !isLoading && (

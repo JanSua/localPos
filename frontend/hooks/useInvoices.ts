@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { Invoice } from "@/lib/types";
+import type { Invoice, InvoiceItem } from "@/lib/types";
 
 export interface SalesSummary {
   todaysCount: number;
@@ -17,7 +17,20 @@ export interface SalesAnalytics {
   paymentMethods: { method: string; count: number; revenue: number }[];
   profit: number | null;
   profitEstimated: boolean;
+  profitMissingItems: number;
   granularity: "day" | "month";
+}
+
+export interface MissingCostInvoiceItem extends InvoiceItem {
+  invoice: { invoiceNumber: string; createdAt: string };
+  suggestedCost: number | null;
+}
+
+export interface MissingCostItemsPage {
+  items: MissingCostInvoiceItem[];
+  total: number;
+  take: number;
+  skip: number;
 }
 
 export function useInvoices(search = "", from = "", to = "") {
@@ -83,5 +96,33 @@ export function useSalesAnalytics(from?: string, to?: string, enabled = true) {
       ),
     refetchInterval: 60_000,
     enabled: enabled && Boolean(from) === Boolean(to),
+  });
+}
+
+export function useMissingCostItems(skip = 0, enabled = true) {
+  return useQuery({
+    queryKey: ["invoices", "missing-costs", skip],
+    queryFn: () =>
+      api.get<MissingCostItemsPage>(
+        `/invoices/missing-costs?skip=${skip}&take=25`,
+      ),
+    enabled,
+  });
+}
+
+export function useSaveHistoricalCost() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, purchasePrice }: { id: number; purchasePrice: number }) =>
+      api.patch<{ id: number; purchasePrice: number }>(
+        `/invoices/items/${id}/purchase-price`,
+        { purchasePrice },
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["invoices", "missing-costs"] });
+      queryClient.invalidateQueries({ queryKey: ["invoices", "analytics"] });
+      queryClient.invalidateQueries({ queryKey: ["invoice"] });
+      queryClient.invalidateQueries({ queryKey: ["invoices"] });
+    },
   });
 }
