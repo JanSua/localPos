@@ -23,6 +23,7 @@ export interface SalesAnalytics {
 
 export interface MissingCostInvoiceItem extends InvoiceItem {
   invoice: { invoiceNumber: string; createdAt: string };
+  suggestedCost: number | null;
 }
 
 export interface MissingCostItemsPage {
