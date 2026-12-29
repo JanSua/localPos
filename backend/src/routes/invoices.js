@@ -624,6 +624,19 @@ router.get('/analytics', requireAdmin, async (req, res) => {
       totalProfit = round2(totalProfit + profit);
     }
   }
+  const firstDay = new Date(start);
+  const lastDay = addDays(end, -1);
+  const firstKey = dateKeyInBogota(firstDay);
+  const lastKey = dateKeyInBogota(lastDay);
+  const [firstYear, firstMonth, firstDate] = firstKey.split('-').map(Number);
+  const [lastYear, lastMonth, lastDate] = lastKey.split('-').map(Number);
+  const dayCount =
+    Math.round(
+      (Date.UTC(lastYear, lastMonth - 1, lastDate) -
+        Date.UTC(firstYear, firstMonth - 1, firstDate)) /
+        86_400_000,
+    ) + 1;
+  const monthly = dayCount > 90;
   for (const inv of profitInvoices) {
     const key = dateKeyInBogota(inv.createdAt);
     const bucketKey = monthly ? `${key.slice(0, 7)}-01` : key;
@@ -639,20 +652,6 @@ router.get('/analytics', requireAdmin, async (req, res) => {
     }, 0);
     profitByDay.set(bucketKey, round2((profitByDay.get(bucketKey) || 0) + profit));
   }
-
-  const firstDay = new Date(start);
-  const lastDay = addDays(end, -1);
-  const firstKey = dateKeyInBogota(firstDay);
-  const lastKey = dateKeyInBogota(lastDay);
-  const [firstYear, firstMonth, firstDate] = firstKey.split('-').map(Number);
-  const [lastYear, lastMonth, lastDate] = lastKey.split('-').map(Number);
-  const dayCount =
-    Math.round(
-      (Date.UTC(lastYear, lastMonth - 1, lastDate) -
-        Date.UTC(firstYear, firstMonth - 1, firstDate)) /
-        86_400_000,
-    ) + 1;
-  const monthly = dayCount > 90;
   const trendMap = new Map();
   const bucketDate = new Date(firstDay);
   while (bucketDate <= lastDay) {
